@@ -1,0 +1,55 @@
+services:
+  worker-master:
+    build: .
+    container_name: ner-worker-master
+    environment:
+      - MODEL_TYPE=${MODEL_TYPE:-bilstm}
+      - EPOCHS=${EPOCHS:-3}
+      - BATCH_SIZE=${BATCH_SIZE:-32}
+      - ARTIFACTS_DIR=/app/artifacts
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: >
+      torchrun
+      --nnodes=2
+      --nproc_per_node=1
+      --node_rank=0
+      --master_addr=worker-master
+      --master_port=29500
+      -m src.train_ddp
+
+  worker-node:
+    build: .
+    container_name: ner-worker-node
+    depends_on:
+      - worker-master
+    environment:
+      - MODEL_TYPE=${MODEL_TYPE:-bilstm}
+      - EPOCHS=${EPOCHS:-3}
+      - BATCH_SIZE=${BATCH_SIZE:-32}
+      - ARTIFACTS_DIR=/app/artifacts
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: >
+      torchrun
+      --nnodes=2
+      --nproc_per_node=1
+      --node_rank=1
+      --master_addr=worker-master
+      --master_port=29500
+      -m src.train_ddp
+
+  evaluator:
+    build: .
+    container_name: ner-evaluator
+    depends_on:
+      worker-master:
+        condition: service_completed_successfully
+      worker-node:
+        condition: service_completed_successfully
+    environment:
+      - MODEL_TYPE=${MODEL_TYPE:-bilstm}
+      - ARTIFACTS_DIR=/app/artifacts
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: python -m src.evaluate
